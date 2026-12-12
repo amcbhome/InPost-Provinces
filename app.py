@@ -1,3 +1,101 @@
+"""InPost UK province explorer — Streamlit Cloud compatible."""
+
+import folium
+import pandas as pd
+import requests
+import streamlit as st
+from streamlit_folium import st_folium
+
+API = "https://api-uk.easypack24.net/v4"
+TIMEOUT = 30
+
+st.set_page_config(page_title="InPost APM Province Explorer", page_icon="📦", layout="wide")
+st.title("InPost UK — APM Province Explorer")
+st.caption("Explore machine locations using InPost's own province and city classifications.")
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_provinces():
+    r = requests.get(f"{API}/provinces", timeout=TIMEOUT)
+    r.raise_for_status()
+    data = r.json()
+    provinces = data.get("_embedded", {}).get("provinces", [])
+    if not isinstance(provinces, list):
+        raise ValueError("The API did not return the expected provinces list.")
+    return provinces
+
+@st.cache_data(ttl=900, show_spinner=False)
+def load_machines():
+    """Fetch machines and follow a server-provided next link where available."""
+    session = requests.Session()
+    url = f"{API}/machines"
+    params = {"limit": 10000}
+    found = {}
+    expected = 0
+    pages = 0
+    pagination_note = ""
+
+    while url and pages < 100:
+        response = session.get(url, params=params if pages == 0 else None, timeout=TIMEOUT)
+        response.raise_for_status()
+        payload = response.json()
+        if pages == 0:
+            expected = int(payload.get("total_count", 0) or 0)
+
+        batch = payload.get("_embedded", {}).get("machines", [])
+        for machine in batch:
+            machine_id = str(machine.get("id") or "")
+            if machine_id:
+                found[machine_id] = machine
+
+        pages += 1
+        links = payload.get("_links", {})
+        next_link = links.get("next") if isinstance(links, dict) else None
+        if isinstance(next_link, dict):
+            url = next_link.get("href")
+        elif isinstance(next_link, str):
+            url = next_link
+        else:
+            url = None
+        params = None
+        if url and pages > 1 and url == response.url:
+            pagination_note = "The API returned a repeated pagination link."
+            break
+
+    records = list(found.values())
+    complete = expected == 0 or len(records) >= expected
+    return records, expected, complete, pagination_note
+
+def to_row(machine):
+    address = machine.get("address") or {}
+    location = machine.get("location") or []
+    if not isinstance(location, (list, tuple)) or len(location) < 2:
+        return None
+    try:
+        lat, lon = float(location[0]), float(location[1])
+    except (TypeError, ValueError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return {
+        "APM_ID": machine.get("id"),
+        "Name": machine.get("name"),
+        "Street": address.get("street"),
+        "Building": address.get("building_no"),
+        "Town_City": address.get("city"),
+        "API_Province": address.get("province"),
+        "Postcode": address.get("post_code"),
+        "Latitude": lat,
+        "Longitude": lon,
+        "Status": machine.get("status"),
+        "Location_Type": machine.get("location_type"),
+        "Machine_Type": machine.get("type"),
+        "Functions": ", ".join(machine.get("functions") or []),
+    }
+
+with st.sidebar:
+    st.header("Explore locations")
+    try:
+        provinces = load_provinces()
     except (requests.RequestException, ValueError) as exc:
         st.error(f"Could not load province data: {exc}")
         st.stop()
