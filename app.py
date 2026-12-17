@@ -12,7 +12,7 @@ TIMEOUT = 30
 
 st.set_page_config(page_title="InPost UK Locker Postcode Explorer", page_icon="📦", layout="wide")
 st.title("InPost UK — Locker Postcode Explorer")
-st.caption("Explore InPost machine records by province and town/city, view locker postcodes on a map, and download the results.")
+st.caption("Explore InPost machine records by town/city, view locker postcodes on a map, and download the results.")
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -114,41 +114,17 @@ if df.empty:
     st.warning("No machine records were returned by the API.")
     st.stop()
 
-# Derive province choices from unique address.province values in machine records.
-province_names = sorted(
-    {
-        str(address.get("province")).strip()
-        for machine in machines
-        for address in [machine.get("address") or {}]
-        if isinstance(address, dict)
-        and address.get("province") is not None
-        and str(address.get("province")).strip()
-    },
-    key=str.casefold,
-)
-
-if not province_names:
-    st.error("No province values were supplied in the machine address records.")
-    st.stop()
-
 with st.sidebar:
     st.header("Explore locations")
-    selected_province = st.selectbox("Province", province_names)
-
-    province_df = df[
-        df["API_Province"].fillna("").astype(str).str.strip().str.casefold()
-        == selected_province.casefold()
-    ].copy()
-
     city_names = sorted(
-        province_df["Town_City"].dropna().astype(str).str.strip()
+        df["Town_City"].dropna().astype(str).str.strip()
         .loc[lambda values: values.ne("")].unique(),
         key=str.casefold,
     )
     selected_city = st.selectbox("Town/city", ["All towns/cities"] + city_names)
     status_filter = st.selectbox("Machine status", ["Operating", "All statuses", "NonOperating"])
 
-selected_df = province_df.copy()
+selected_df = df.copy()
 if selected_city != "All towns/cities":
     selected_df = selected_df[
         selected_df["Town_City"].fillna("").astype(str).str.strip().str.casefold()
@@ -161,7 +137,7 @@ if status_filter != "All statuses":
         == status_filter.casefold()
     ].copy()
 
-heading = selected_province if selected_city == "All towns/cities" else f"{selected_city}, {selected_province}"
+heading = "All towns and cities" if selected_city == "All towns/cities" else selected_city
 st.header(heading)
 st.caption("Map markers show the actual postcode supplied in each InPost machine address record. Select a marker to view its details.")
 
@@ -226,7 +202,7 @@ st.dataframe(
 )
 
 csv_name = (
-    f"inpost_{selected_province.lower().replace(' ', '_')}"
+    "inpost_all_towns_and_cities"
     if selected_city == "All towns/cities"
     else f"inpost_{selected_city.lower().replace(' ', '_')}"
 )
@@ -239,8 +215,8 @@ st.download_button(
 
 with st.expander("Data coverage and interpretation"):
     st.markdown(
-        "- Province choices are distinct values extracted from machine address.province fields.\n"
-        "- Town/city choices are distinct address.city values within the selected province.\n"
+        "- The province selector has been removed.\n"
+        "- Town/city choices are distinct address.city values across all machine records.\n"
         "- Each map popup starts with the actual address.post_code value returned by the API.\n"
         "- Each popup displays the locker ID once, immediately after the postcode.\n"
         "- All matching records remain in the table, including records without coordinates; only valid coordinates are mapped.\n"
