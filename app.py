@@ -141,8 +141,6 @@ heading = "All towns and cities" if selected_city == "All towns/cities" else sel
 st.header(heading)
 st.caption("Map markers show the actual postcode supplied in each InPost machine address record. Select a marker to view its details.")
 
-if not complete:
-    st.warning(f"The API reports {total_count:,} machines, but {len(machines):,} unique records were retrieved. Results may be incomplete.")
 if pagination_note:
     st.warning(pagination_note)
 
