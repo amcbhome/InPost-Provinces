@@ -98,10 +98,16 @@ if df.empty:
     st.warning("No machine records with valid coordinates were returned.")
     st.stop()
 
-# Use the regional values actually supplied on each machine address.
-# The /provinces endpoint contains hundreds of local city/town entries.
+# Extract distinct regional values directly from every raw machine record.
+# Do not use /provinces: that endpoint contains local city/town classifications.
 province_names = sorted(
-    df["API_Province"].dropna().astype(str).str.strip().loc[lambda values: values.ne("")].unique(),
+    {
+        str(address.get("province")).strip()
+        for machine in machines
+        for address in [machine.get("address") or {}]
+        if address.get("province") is not None
+        and str(address.get("province")).strip()
+    },
     key=str.casefold,
 )
 if not province_names:
