@@ -137,7 +137,7 @@ if pagination_note:
 a, b, c = st.columns(3)
 a.metric("Selected province", selected)
 b.metric("Matching machine records", f"{len(selected_df):,}")
-c.metric("Cities/towns in province list", f"{len(city_names):,}")
+c.metric("Towns/cities represented", f"{selected_df['Town_City'].dropna().nunique():,}")
 
 if selected_df.empty:
     st.info("No machine records matched the selected province value.")
