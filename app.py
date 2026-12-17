@@ -190,9 +190,12 @@ else:
         town_city = html.escape(str(row.Town_City)) if pd.notna(row.Town_City) else ""
         status = html.escape(str(row.Status)) if pd.notna(row.Status) else "Unknown"
 
-        # Postcode first; no locker ID is repeated in the popup.
+        locker_id = html.escape(str(row.APM_ID)) if pd.notna(row.APM_ID) else "Not supplied"
+
+        # Show the postcode first and the locker ID exactly once.
         popup = (
             f"<b>POSTCODE: {postcode}</b><br>"
+            f"Locker ID: {locker_id}<br>"
             f"{locker_name}<br>"
             f"Town/city: {town_city}<br>"
             f"Status: {status}"
@@ -239,7 +242,7 @@ with st.expander("Data coverage and interpretation"):
         "- Province choices are distinct values extracted from machine address.province fields.\n"
         "- Town/city choices are distinct address.city values within the selected province.\n"
         "- Each map popup starts with the actual address.post_code value returned by the API.\n"
-        "- The popup does not display the locker ID.\n"
+        "- Each popup displays the locker ID once, immediately after the postcode.\n"
         "- All matching records remain in the table, including records without coordinates; only valid coordinates are mapped.\n"
         "- Multiple lockers may share a postcode, so machine-record and unique-postcode counts can differ.\n"
         "- The API type field is retained as source data; its meaning has not been established here."
