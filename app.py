@@ -13,16 +13,6 @@ st.set_page_config(page_title="InPost UK Province Postcode Explorer", page_icon=
 st.title("InPost UK — Province Postcode Explorer")
 st.caption("Select a province to study the parcel locker locations and postcodes recorded by InPost.")
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def load_provinces():
-    r = requests.get(f"{API}/provinces", timeout=TIMEOUT)
-    r.raise_for_status()
-    data = r.json()
-    provinces = data.get("_embedded", {}).get("provinces", [])
-    if not isinstance(provinces, list):
-        raise ValueError("The API did not return the expected provinces list.")
-    return provinces
-
 @st.cache_data(ttl=900, show_spinner=False)
 def load_machines():
     """Fetch machines and follow a server-provided next link where available."""
@@ -92,27 +82,6 @@ def to_row(machine):
         "Functions": ", ".join(machine.get("functions") or []),
     }
 
-try:
-    provinces = load_provinces()
-except (requests.RequestException, ValueError) as exc:
-    st.error(f"Could not load province data: {exc}")
-    st.stop()
-
-province_names = sorted({p["name"] for p in provinces if p.get("name")}, key=str.casefold)
-selected = st.selectbox("Choose a province to study", province_names)
-province_record = next((p for p in provinces if p.get("name") == selected), {})
-city_names = {
-    str(city).strip().casefold()
-    for city in (province_record.get("cities") or [])
-    if city and str(city).strip()
-}
-st.header(f"Province study: {selected}")
-st.caption("The map points represent InPost machine records matched to the selected province's city/town list. Select a point to reveal its postcode.")
-
-with st.sidebar:
-    st.header("Filters")
-    status_filter = st.selectbox("Machine status", ["Operating", "All statuses", "NonOperating"])
-
 with st.spinner("Retrieving InPost machine locations…"):
     try:
         machines, total_count, complete, pagination_note = load_machines()
@@ -129,8 +98,26 @@ if df.empty:
     st.warning("No machine records with valid coordinates were returned.")
     st.stop()
 
+# Use the regional values actually supplied on each machine address.
+# The /provinces endpoint contains hundreds of local city/town entries.
+province_names = sorted(
+    df["API_Province"].dropna().astype(str).str.strip().loc[lambda values: values.ne("")].unique(),
+    key=str.casefold,
+)
+if not province_names:
+    st.error("No province values were supplied in the machine address records.")
+    st.stop()
+
+selected = st.selectbox("Choose a province to study", province_names)
+st.header(f"Province study: {selected}")
+st.caption("Select a map point to reveal the locker postcode. Provinces are taken directly from the machine address field.")
+
+with st.sidebar:
+    st.header("Filters")
+    status_filter = st.selectbox("Machine status", ["Operating", "All statuses", "NonOperating"])
+
 selected_df = df[
-    df["Town_City"].fillna("").astype(str).str.strip().str.casefold().isin(city_names)
+    df["API_Province"].fillna("").astype(str).str.strip().str.casefold() == selected.casefold()
 ].copy()
 
 if status_filter != "All statuses":
@@ -195,11 +182,10 @@ st.download_button(
 
 with st.expander("Data coverage and interpretation"):
     st.markdown(
-        "- Province names and city/town lists come from the InPost `/provinces` endpoint.\n"
-        "- Machine records come from `/machines` and are matched against the selected "
-        "province's API-provided city list.\n"
-        "- The original machine `address.province` value is retained; no local-authority "
-        "or county conversion is attempted.\n"
+        "- The province selector is built from distinct values in each machine's `address.province` field.\n"
+        "- This produces the small set of regional labels (for example, North West and Scotland), "
+        "rather than the hundreds of city/town entries in the separate `/provinces` endpoint.\n"
+        "- Machine records are filtered by an exact match to the selected `address.province` value.\n"
         "- Coordinates are interpreted as `[latitude, longitude]`, as checked against "
         "a sample API record.\n"
         "- The meaning of the API `type` code has not been established, so it is shown "
