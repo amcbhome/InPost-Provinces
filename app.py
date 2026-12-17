@@ -155,16 +155,30 @@ else:
     for row in map_df.itertuples(index=False):
         postcode_value = str(row.Postcode).strip() if pd.notna(row.Postcode) else ""
         postcode = html.escape(postcode_value) if postcode_value else "Not supplied"
+        locker_name_value = str(row.Name).strip() if pd.notna(row.Name) else "InPost Locker"
+        locker_name = html.escape(locker_name_value)
+        street_value = str(row.Street).strip() if pd.notna(row.Street) else ""
+        building_value = str(row.Building).strip() if pd.notna(row.Building) else ""
+        town_value = str(row.Town_City).strip() if pd.notna(row.Town_City) else ""
+        status = html.escape(str(row.Status)) if pd.notna(row.Status) else "Unknown"
+
+        # Search for the individual InPost locker, not just the shared postcode.
+        locker_search = ", ".join(
+            part for part in [
+                "InPost locker",
+                locker_name_value,
+                " ".join(part for part in [building_value, street_value] if part),
+                town_value,
+                postcode_value,
+            ] if part
+        )
         postcode_link = (
-            f'<a href="https://www.google.com/maps/search/?api=1&query={quote_plus(postcode_value)}" '
+            f'<a href="https://www.google.com/maps/search/?api=1&query={quote_plus(locker_search)}" '
             'target="_blank" rel="noopener noreferrer">'
             f"<b>POSTCODE: {postcode}</b></a>"
             if postcode_value
             else f"<b>POSTCODE: {postcode}</b>"
         )
-        locker_name = html.escape(str(row.Name)) if pd.notna(row.Name) else "InPost Locker"
-        town_city = html.escape(str(row.Town_City)) if pd.notna(row.Town_City) else ""
-        status = html.escape(str(row.Status)) if pd.notna(row.Status) else "Unknown"
 
         locker_id = html.escape(str(row.APM_ID)) if pd.notna(row.APM_ID) else "Not supplied"
 
