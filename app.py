@@ -9,9 +9,9 @@ from streamlit_folium import st_folium
 API = "https://api-uk.easypack24.net/v4"
 TIMEOUT = 30
 
-st.set_page_config(page_title="InPost APM Province Explorer", page_icon="📦", layout="wide")
-st.title("InPost UK — APM Province Explorer")
-st.caption("Explore machine locations using InPost's own province and city classifications.")
+st.set_page_config(page_title="InPost UK Province Postcode Explorer", page_icon="📦", layout="wide")
+st.title("InPost UK — Province Postcode Explorer")
+st.caption("Select a province to study the parcel locker locations and postcodes recorded by InPost.")
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_provinces():
@@ -92,22 +92,25 @@ def to_row(machine):
         "Functions": ", ".join(machine.get("functions") or []),
     }
 
-with st.sidebar:
-    st.header("Explore locations")
-    try:
-        provinces = load_provinces()
-    except (requests.RequestException, ValueError) as exc:
-        st.error(f"Could not load province data: {exc}")
-        st.stop()
+try:
+    provinces = load_provinces()
+except (requests.RequestException, ValueError) as exc:
+    st.error(f"Could not load province data: {exc}")
+    st.stop()
 
-    names = sorted({p["name"] for p in provinces if p.get("name")}, key=str.casefold)
-    selected = st.selectbox("Select province to analyse", names)
-    province_record = next((p for p in provinces if p.get("name") == selected), {})
-    city_names = {
-        str(city).strip().casefold()
-        for city in (province_record.get("cities") or [])
-        if city and str(city).strip()
-    }
+province_names = sorted({p["name"] for p in provinces if p.get("name")}, key=str.casefold)
+selected = st.selectbox("Choose a province to study", province_names)
+province_record = next((p for p in provinces if p.get("name") == selected), {})
+city_names = {
+    str(city).strip().casefold()
+    for city in (province_record.get("cities") or [])
+    if city and str(city).strip()
+}
+st.header(f"Province study: {selected}")
+st.caption("The map points represent InPost machine records matched to the selected province's city/town list. Select a point to reveal its postcode.")
+
+with st.sidebar:
+    st.header("Filters")
     status_filter = st.selectbox("Machine status", ["Operating", "All statuses", "NonOperating"])
 
 with st.spinner("Retrieving InPost machine locations…"):
@@ -157,9 +160,9 @@ else:
     for row in selected_df.itertuples(index=False):
         popup = (
             f"<b>{row.Name or row.APM_ID}</b><br>"
-            f"ID: {row.APM_ID}<br>Town/city: {row.Town_City or ''}<br>"
-            f"API province: {row.API_Province or ''}<br>"
-            f"Postcode: {row.Postcode or ''}<br>Status: {row.Status or ''}"
+            f"<b>POSTCODE: {row.Postcode or 'Not supplied by API'}</b><br>"
+            f"Town/city: {row.Town_City or ''}<br>"
+            f"Locker ID: {row.APM_ID}<br>Status: {row.Status or ''}"
         )
         folium.Marker(
             [row.Latitude, row.Longitude],
@@ -173,7 +176,7 @@ else:
         ).add_to(map_obj)
     st_folium(map_obj, use_container_width=True, height=600)
 
-st.subheader("Machine records")
+st.subheader(f"Locker postcodes — {selected}")
 columns = [
     "APM_ID", "Name", "Street", "Building", "Town_City", "API_Province",
     "Postcode", "Latitude", "Longitude", "Status", "Location_Type",
