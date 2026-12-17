@@ -161,6 +161,7 @@ else:
         building_value = str(row.Building).strip() if pd.notna(row.Building) else ""
         town_value = str(row.Town_City).strip() if pd.notna(row.Town_City) else ""
         status = html.escape(str(row.Status)) if pd.notna(row.Status) else "Unknown"
+        town_city = html.escape(town_value)
 
         # Search for the individual InPost locker, not just the shared postcode.
         locker_search = ", ".join(
