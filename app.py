@@ -140,7 +140,7 @@ b.metric("Matching machine records", f"{len(selected_df):,}")
 c.metric("Cities/towns in province list", f"{len(city_names):,}")
 
 if selected_df.empty:
-    st.info("No retrieved machine records matched the selected province's city/town list.")
+    st.info("No machine records matched the selected province value.")
 else:
     centre = [selected_df["Latitude"].mean(), selected_df["Longitude"].mean()]
     map_obj = folium.Map(location=centre, zoom_start=8, control_scale=True)
