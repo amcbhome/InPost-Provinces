@@ -1,6 +1,7 @@
 """InPost UK province and town/city locker postcode explorer."""
 
 import html
+from urllib.parse import quote_plus
 import folium
 import pandas as pd
 import requests
@@ -152,7 +153,15 @@ else:
     map_obj = folium.Map(location=centre, zoom_start=zoom, control_scale=True)
 
     for row in map_df.itertuples(index=False):
-        postcode = html.escape(str(row.Postcode)) if pd.notna(row.Postcode) else "Not supplied"
+        postcode_value = str(row.Postcode).strip() if pd.notna(row.Postcode) else ""
+        postcode = html.escape(postcode_value) if postcode_value else "Not supplied"
+        postcode_link = (
+            f'<a href="https://www.google.com/maps/search/?api=1&query={quote_plus(postcode_value)}" '
+            'target="_blank" rel="noopener noreferrer">'
+            f"<b>POSTCODE: {postcode}</b></a>"
+            if postcode_value
+            else f"<b>POSTCODE: {postcode}</b>"
+        )
         locker_name = html.escape(str(row.Name)) if pd.notna(row.Name) else "InPost Locker"
         town_city = html.escape(str(row.Town_City)) if pd.notna(row.Town_City) else ""
         status = html.escape(str(row.Status)) if pd.notna(row.Status) else "Unknown"
@@ -161,7 +170,7 @@ else:
 
         # Show the postcode first and the locker ID exactly once.
         popup = (
-            f"<b>POSTCODE: {postcode}</b><br>"
+            f"{postcode_link}<br>"
             f"Locker ID: {locker_id}<br>"
             f"{locker_name}<br>"
             f"Town/city: {town_city}<br>"
