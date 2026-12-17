@@ -122,19 +122,12 @@ with st.sidebar:
         key=str.casefold,
     )
     selected_city = st.selectbox("Town/city", ["All towns/cities"] + city_names)
-    status_filter = st.selectbox("Machine status", ["Operating", "All statuses", "NonOperating"])
 
 selected_df = df.copy()
 if selected_city != "All towns/cities":
     selected_df = selected_df[
         selected_df["Town_City"].fillna("").astype(str).str.strip().str.casefold()
         == selected_city.casefold()
-    ].copy()
-
-if status_filter != "All statuses":
-    selected_df = selected_df[
-        selected_df["Status"].fillna("").astype(str).str.casefold()
-        == status_filter.casefold()
     ].copy()
 
 heading = "All towns and cities" if selected_city == "All towns/cities" else selected_city
