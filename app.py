@@ -1,5 +1,6 @@
-"""InPost UK province explorer — Streamlit Cloud compatible."""
+"""InPost UK province and town/city locker postcode explorer."""
 
+import html
 import folium
 import pandas as pd
 import requests
@@ -9,13 +10,14 @@ from streamlit_folium import st_folium
 API = "https://api-uk.easypack24.net/v4"
 TIMEOUT = 30
 
-st.set_page_config(page_title="InPost UK Province Postcode Explorer", page_icon="📦", layout="wide")
-st.title("InPost UK — Province Postcode Explorer")
-st.caption("Select a province to study the parcel locker locations and postcodes recorded by InPost.")
+st.set_page_config(page_title="InPost UK Locker Postcode Explorer", page_icon="📦", layout="wide")
+st.title("InPost UK — Locker Postcode Explorer")
+st.caption("Explore InPost machine records by province and town/city, view locker postcodes on a map, and download the results.")
+
 
 @st.cache_data(ttl=900, show_spinner=False)
 def load_machines():
-    """Fetch machines and follow a server-provided next link where available."""
+    """Fetch machine records and follow API-provided pagination links."""
     session = requests.Session()
     url = f"{API}/machines"
     params = {"limit": 10000}
@@ -28,6 +30,7 @@ def load_machines():
         response = session.get(url, params=params if pages == 0 else None, timeout=TIMEOUT)
         response.raise_for_status()
         payload = response.json()
+
         if pages == 0:
             expected = int(payload.get("total_count", 0) or 0)
 
@@ -40,32 +43,45 @@ def load_machines():
         pages += 1
         links = payload.get("_links", {})
         next_link = links.get("next") if isinstance(links, dict) else None
+
         if isinstance(next_link, dict):
-            url = next_link.get("href")
+            next_url = next_link.get("href")
         elif isinstance(next_link, str):
-            url = next_link
+            next_url = next_link
         else:
-            url = None
-        params = None
-        if url and pages > 1 and url == response.url:
+            next_url = None
+
+        if next_url and next_url == response.url:
             pagination_note = "The API returned a repeated pagination link."
             break
 
+        url = next_url
+        params = None
+
     records = list(found.values())
     complete = expected == 0 or len(records) >= expected
+    if url and pages >= 100:
+        pagination_note = "The 100-page safety limit was reached; retrieved data may be incomplete."
+
     return records, expected, complete, pagination_note
 
+
 def to_row(machine):
+    """Extract address fields for every machine; coordinates are optional."""
     address = machine.get("address") or {}
     location = machine.get("location") or []
-    if not isinstance(location, (list, tuple)) or len(location) < 2:
-        return None
-    try:
-        lat, lon = float(location[0]), float(location[1])
-    except (TypeError, ValueError):
-        return None
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        return None
+    latitude = None
+    longitude = None
+
+    if isinstance(location, (list, tuple)) and len(location) >= 2:
+        try:
+            lat = float(location[0])
+            lon = float(location[1])
+            if -90 <= lat <= 90 and -180 <= lon <= 180:
+                latitude, longitude = lat, lon
+        except (TypeError, ValueError):
+            pass
+
     return {
         "APM_ID": machine.get("id"),
         "Name": machine.get("name"),
@@ -74,13 +90,14 @@ def to_row(machine):
         "Town_City": address.get("city"),
         "API_Province": address.get("province"),
         "Postcode": address.get("post_code"),
-        "Latitude": lat,
-        "Longitude": lon,
+        "Latitude": latitude,
+        "Longitude": longitude,
         "Status": machine.get("status"),
         "Location_Type": machine.get("location_type"),
         "Machine_Type": machine.get("type"),
         "Functions": ", ".join(machine.get("functions") or []),
     }
+
 
 with st.spinner("Retrieving InPost machine locations…"):
     try:
@@ -92,74 +109,98 @@ with st.spinner("Retrieving InPost machine locations…"):
         st.error(f"Unexpected API response: {exc}")
         st.stop()
 
-rows = [row for machine in machines if (row := to_row(machine))]
-df = pd.DataFrame(rows)
+df = pd.DataFrame([to_row(machine) for machine in machines])
 if df.empty:
-    st.warning("No machine records with valid coordinates were returned.")
+    st.warning("No machine records were returned by the API.")
     st.stop()
 
-# Extract distinct regional values directly from every raw machine record.
-# Do not use /provinces: that endpoint contains local city/town classifications.
+# Derive province choices from unique address.province values in machine records.
 province_names = sorted(
     {
         str(address.get("province")).strip()
         for machine in machines
         for address in [machine.get("address") or {}]
-        if address.get("province") is not None
+        if isinstance(address, dict)
+        and address.get("province") is not None
         and str(address.get("province")).strip()
     },
     key=str.casefold,
 )
+
 if not province_names:
     st.error("No province values were supplied in the machine address records.")
     st.stop()
 
-selected = st.selectbox("Choose a province to study", province_names)
-st.header(f"Province study: {selected}")
-st.caption("Select a map point to reveal the locker postcode. Provinces are taken directly from the machine address field.")
-
 with st.sidebar:
-    st.header("Filters")
+    st.header("Explore locations")
+    selected_province = st.selectbox("Province", province_names)
+
+    province_df = df[
+        df["API_Province"].fillna("").astype(str).str.strip().str.casefold()
+        == selected_province.casefold()
+    ].copy()
+
+    city_names = sorted(
+        province_df["Town_City"].dropna().astype(str).str.strip()
+        .loc[lambda values: values.ne("")].unique(),
+        key=str.casefold,
+    )
+    selected_city = st.selectbox("Town/city", ["All towns/cities"] + city_names)
     status_filter = st.selectbox("Machine status", ["Operating", "All statuses", "NonOperating"])
 
-selected_df = df[
-    df["API_Province"].fillna("").astype(str).str.strip().str.casefold() == selected.casefold()
-].copy()
+selected_df = province_df.copy()
+if selected_city != "All towns/cities":
+    selected_df = selected_df[
+        selected_df["Town_City"].fillna("").astype(str).str.strip().str.casefold()
+        == selected_city.casefold()
+    ].copy()
 
 if status_filter != "All statuses":
     selected_df = selected_df[
-        selected_df["Status"].fillna("").astype(str).str.casefold() == status_filter.casefold()
-    ]
+        selected_df["Status"].fillna("").astype(str).str.casefold()
+        == status_filter.casefold()
+    ].copy()
+
+heading = selected_province if selected_city == "All towns/cities" else f"{selected_city}, {selected_province}"
+st.header(heading)
+st.caption("Map markers show the actual postcode supplied in each InPost machine address record. Select a marker to view its details.")
 
 if not complete:
-    st.warning(
-        f"The API reports {total_count:,} machines, but {len(machines):,} unique records "
-        "were retrieved. This province result may be incomplete; do not treat it as a "
-        "complete register."
-    )
+    st.warning(f"The API reports {total_count:,} machines, but {len(machines):,} unique records were retrieved. Results may be incomplete.")
 if pagination_note:
     st.warning(pagination_note)
 
 a, b, c = st.columns(3)
-a.metric("Selected province", selected)
-b.metric("Matching machine records", f"{len(selected_df):,}")
+a.metric("Machine records", f"{len(selected_df):,}")
+b.metric("Unique postcodes", f"{selected_df['Postcode'].dropna().nunique():,}")
 c.metric("Towns/cities represented", f"{selected_df['Town_City'].dropna().nunique():,}")
 
-if selected_df.empty:
-    st.info("No machine records matched the selected province value.")
+# Keep all records in the table; map only records with valid coordinates.
+map_df = selected_df.dropna(subset=["Latitude", "Longitude"]).copy()
+if map_df.empty:
+    st.info("No records with valid coordinates are available to map for this selection.")
 else:
-    centre = [selected_df["Latitude"].mean(), selected_df["Longitude"].mean()]
-    map_obj = folium.Map(location=centre, zoom_start=8, control_scale=True)
-    for row in selected_df.itertuples(index=False):
+    centre = [map_df["Latitude"].mean(), map_df["Longitude"].mean()]
+    zoom = 11 if selected_city != "All towns/cities" else 7
+    map_obj = folium.Map(location=centre, zoom_start=zoom, control_scale=True)
+
+    for row in map_df.itertuples(index=False):
+        postcode = html.escape(str(row.Postcode)) if pd.notna(row.Postcode) else "Not supplied"
+        locker_name = html.escape(str(row.Name)) if pd.notna(row.Name) else "InPost Locker"
+        town_city = html.escape(str(row.Town_City)) if pd.notna(row.Town_City) else ""
+        status = html.escape(str(row.Status)) if pd.notna(row.Status) else "Unknown"
+
+        # Postcode first; no locker ID is repeated in the popup.
         popup = (
-            f"<b>{row.Name or row.APM_ID}</b><br>"
-            f"<b>POSTCODE: {row.Postcode or 'Not supplied by API'}</b><br>"
-            f"Town/city: {row.Town_City or ''}<br>"
-            f"Locker ID: {row.APM_ID}<br>Status: {row.Status or ''}"
+            f"<b>POSTCODE: {postcode}</b><br>"
+            f"{locker_name}<br>"
+            f"Town/city: {town_city}<br>"
+            f"Status: {status}"
         )
+
         folium.Marker(
             [row.Latitude, row.Longitude],
-            tooltip=str(row.Name or row.APM_ID),
+            tooltip=postcode,
             popup=folium.Popup(popup, max_width=320),
             icon=folium.Icon(
                 color="green" if str(row.Status).casefold() == "operating" else "gray",
@@ -167,37 +208,41 @@ else:
                 prefix="fa",
             ),
         ).add_to(map_obj)
+
     st_folium(map_obj, use_container_width=True, height=600)
 
-st.subheader(f"Locker postcodes — {selected}")
+st.subheader(f"Locker postcode register — {heading}")
 columns = [
     "APM_ID", "Name", "Street", "Building", "Town_City", "API_Province",
     "Postcode", "Latitude", "Longitude", "Status", "Location_Type",
 ]
 st.dataframe(
-    selected_df[columns].sort_values(["Town_City", "Name"], na_position="last"),
+    selected_df[columns].sort_values(["Town_City", "Postcode", "Name"], na_position="last"),
     use_container_width=True,
     hide_index=True,
 )
+
+csv_name = (
+    f"inpost_{selected_province.lower().replace(' ', '_')}"
+    if selected_city == "All towns/cities"
+    else f"inpost_{selected_city.lower().replace(' ', '_')}"
+)
 st.download_button(
-    "Download selected province as CSV",
+    "Download selected records as CSV",
     selected_df.to_csv(index=False).encode("utf-8"),
-    file_name=f"inpost_{selected.lower().replace(' ', '_')}.csv",
+    file_name=f"{csv_name}.csv",
     mime="text/csv",
 )
 
 with st.expander("Data coverage and interpretation"):
     st.markdown(
-        "- The province selector is built from distinct values in each machine's `address.province` field.\n"
-        "- This produces the small set of regional labels (for example, North West and Scotland), "
-        "rather than the hundreds of city/town entries in the separate `/provinces` endpoint.\n"
-        "- Machine records are filtered by an exact match to the selected `address.province` value.\n"
-        "- Coordinates are interpreted as `[latitude, longitude]`, as checked against "
-        "a sample API record.\n"
-        "- The meaning of the API `type` code has not been established, so it is shown "
-        "as a source field and is not used as a filter.\n"
-        "- Confirm that `/machines` contains only the intended APM population before "
-        "treating the results as a definitive APM register."
+        "- Province choices are distinct values extracted from machine address.province fields.\n"
+        "- Town/city choices are distinct address.city values within the selected province.\n"
+        "- Each map popup starts with the actual address.post_code value returned by the API.\n"
+        "- The popup does not display the locker ID.\n"
+        "- All matching records remain in the table, including records without coordinates; only valid coordinates are mapped.\n"
+        "- Multiple lockers may share a postcode, so machine-record and unique-postcode counts can differ.\n"
+        "- The API type field is retained as source data; its meaning has not been established here."
     )
 
-st.caption(f"Live source: {API} | Province cache: 1 hour | Machine cache: 15 minutes")
+st.caption(f"Live source: {API} | Data cache: 15 minutes")
